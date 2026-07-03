@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RhythmBot Control</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap');
+
+  :root {
+    --bg0: #0a0a0f;
+    --bg1: #0f0f1a;
+    --bg2: #141428;
+    --bg3: #1a1a35;
+    --bg4: #20203f;
+    --border: rgba(100,100,200,0.15);
+    --border-bright: rgba(120,120,255,0.35);
+    --accent: #6c63ff;
+    --accent2: #a78bfa;
+    --accent3: #38bdf8;
+    --green: #34d399;
+    --red: #f87171;
+    --yellow: #fbbf24;
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --text-dimmer: #475569;
+    --glow: 0 0 20px rgba(108,99,255,0.3);
+    --glow-sm: 0 0 10px rgba(108,99,255,0.2);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Rajdhani', sans-serif;
+    background: var(--bg0);
+    color: var(--text);
+    min-height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Animated background grid */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(108,99,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(108,99,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    animation: gridMove 20s linear infinite;
+    pointer-events: none;
+    z-index: 0;
+  }
+  @keyframes gridMove {
+    0% { background-position: 0 0; }
+    100% { background-position: 40px 40px; }
+  }
+
+  /* Ambient glow orbs */
+  .orb {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(80px);
+    opacity: 0.12;
+    pointer-events: none;
+    z-index: 0;
+    animation: orbFloat 8s ease-in-out infinite alternate;
+  }
+  .orb1 { width: 400px; height: 400px; background: #6c63ff; top: -100px; left: -100px; }
+  .orb2 { width: 300px; height: 300px; background: #38bdf8; bottom: -50px; right: 100px; animation-delay: -4s; }
+  .orb3 { width: 200px; height: 200px; background: #a78bfa; top: 50%; left: 50%; animation-delay: -2s; }
+  @keyframes orbFloat {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(30px, 20px) scale(1.1); }
+  }
+
+  /* App shell */
+  #app {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  /* Titlebar */
+  #titlebar {
+    display: flex;
+    align-items: center;
+    padding: 12px 20px;
+    background: rgba(15,15,26,0.8);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    gap: 16px;
+    flex-shrink: 0;
+  }
+  .title-logo {
+    width: 28px; height: 28px;
+    background: linear-gradient(135deg, var(--accent), var(--accent3));
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 700;
+    box-shadow: var(--glow-sm);
+  }
+  .title-text {
+    font-size: 18px; font-weight: 700; letter-spacing: 2px;
+    background: linear-gradient(90deg, var(--accent2), var(--accent3));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .title-version {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--text-dimmer);
+    background: var(--bg3); padding: 2px 8px; border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+  .title-status {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 500; color: var(--text-dim);
+  }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--text-dimmer);
+    transition: all 0.3s;
+  }
+  .status-dot.active {
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  /* Main layout */
+  #main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* Sidebar nav */
+  #sidebar {
+    width: 60px;
+    background: rgba(10,10,20,0.6);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 0;
+    gap: 8px;
+    flex-shrink: 0;
+    backdrop-filter: blur(10px);
+  }
+  .nav-btn {
+    width: 40px; height: 40px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dimmer);
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px;
+    transition: all 0.2s ease;
+    position: relative;
+  }
+  .nav-btn:hover { background: var(--bg3); color: var(--text); border-color: var(--border); }
+  .nav-btn.active {
+    background: linear-gradient(135deg, rgba(108,99,255,0.2), rgba(56,189,248,0.1));
+    color: var(--accent2);
+    border-color: var(--border-bright);
+    box-shadow: var(--glow-sm);
+  }
+  .nav-btn .tooltip {
+    position: absolute; left: 52px;
+    background: var(--bg3); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 6px;
+    font-family: 'Rajdhani'; font-size: 12px; font-weight: 600;
+    color: var(--text); white-space: nowrap;
+    opacity: 0; pointer-events: none;
+    transform: translateX(-4px);
+    transition: all 0.15s;
+    z-index: 100;
+  }
+  .nav-btn:hover .tooltip { opacity: 1; transform: translateX(0); }
+
+  /* Content area */
+  #content {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .panel {
+    position: absolute; inset: 0;
+    padding: 24px;
+    overflow-y: auto;
+    opacity: 0; pointer-events: none;
+    transform: translateY(8px);
+    transition: all 0.25s ease;
+  }
+  .panel.active {
+    opacity: 1; pointer-events: all;
+    transform: translateY(0);
+  }
+  .panel::-webkit-scrollbar { width: 4px; }
+  .panel::-webkit-scrollbar-track { background: transparent; }
+  .panel::-webkit-scrollbar-thumb { background: var(--bg4); border-radius: 2px; }
+
+  /* Panel header */
+  .panel-header {
+    display: flex; align-items: center; gap: 12px;
+    margin-bottom: 24px;
+  }
+  .panel-icon {
+    width: 36px; height: 36px;
+    background: linear-gradient(135deg, var(--accent), var(--accent3));
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px;
+    box-shadow: var(--glow-sm);
+  }
+  .panel-title {
+    font-size: 22px; font-weight: 700; letter-spacing: 1px;
+    color: var(--text);
+  }
+  .panel-sub { font-size: 13px; color: var(--text-dimmer); margin-top: 1px; }
+
+  /* Cards */
+  .card {
+    background: rgba(20,20,40,0.6);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    margin-bottom: 16px;
+    backdrop-filter: blur(10px);
+    transition: border-color 0.2s;
+    animation: cardIn 0.3s ease both;
+  }
+  .card:hover { border-color: var(--border-bright); }
+  @keyframes cardIn {
+    from { opacity:0; transform: translateY(10px); }
+    to { opacity:1; transform: translateY(0); }
+  }
+  .card-title {
+    font-size: 13px; font-weight: 600; letter-spacing: 1.5px;
+    color: var(--text-dim); text-transform: uppercase;
+    margin-bottom: 16px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card-title::before {
+    content: '';
+    width: 3px; height: 14px;
+    background: linear-gradient(var(--accent), var(--accent3));
+    border-radius: 2px;
+  }
+
+  /* Settings rows */
+  .setting-row {
+    display: flex; align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    gap: 12px;
+  }
+  .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .setting-label {
+    flex: 1;
+    font-size: 15px; font-weight: 500; color: var(--text);
+  }
+  .setting-desc {
+    font-size: 12px; color: var(--text-dimmer); margin-top: 2px;
+    font-weight: 400;
+  }
+
+  /* Number input */
+  .num-input {
+    display: flex; align-items: center; gap: 6px;
+  }
+  .num-input button {
+    width: 28px; height: 28px;
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 6px; color: var(--text-dim); cursor: pointer;
+    font-size: 14px; font-weight: 700;
+    transition: all 0.15s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .num-input button:hover { background: var(--bg4); color: var(--accent2); border-color: var(--border-bright); }
+  .num-input input {
+    width: 70px; height: 28px;
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; color: var(--text);
+    font-family: 'JetBrains Mono'; font-size: 13px;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .num-input input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(108,99,255,0.15); }
+  .num-input .unit { font-size: 12px; color: var(--text-dimmer); font-family: 'JetBrains Mono'; }
+
+  /* Text input */
+  .text-input {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text);
+    font-family: 'JetBrains Mono'; font-size: 13px;
+    padding: 6px 12px; outline: none;
+    transition: all 0.2s;
+    width: 120px;
+  }
+  .text-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(108,99,255,0.15); }
+
+  /* Key lanes panel */
+  .lanes-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .lane-card {
+    background: rgba(20,20,40,0.8);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+    animation: cardIn 0.3s ease both;
+  }
+  .lane-card:nth-child(2) { animation-delay: 0.05s; }
+  .lane-card:nth-child(3) { animation-delay: 0.1s; }
+  .lane-card:nth-child(4) { animation-delay: 0.15s; }
+  .lane-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--accent3));
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .lane-card:hover { border-color: var(--border-bright); }
+  .lane-card:hover::before { opacity: 1; }
+  .lane-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .lane-num {
+    width: 26px; height: 26px;
+    background: linear-gradient(135deg, var(--accent), var(--accent3));
+    border-radius: 6px;
+    font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: var(--glow-sm);
+  }
+  .lane-status {
+    font-size: 11px; font-family: 'JetBrains Mono';
+    padding: 3px 8px; border-radius: 4px;
+    background: var(--bg3); color: var(--text-dimmer);
+    border: 1px solid var(--border);
+    transition: all 0.3s;
+  }
+  .lane-status.running {
+    background: rgba(52,211,153,0.1); color: var(--green);
+    border-color: rgba(52,211,153,0.3);
+    box-shadow: 0 0 8px rgba(52,211,153,0.15);
+  }
+  .lane-status.error {
+    background: rgba(248,113,113,0.1); color: var(--red);
+    border-color: rgba(248,113,113,0.3);
+  }
+  .lane-field { margin-bottom: 10px; }
+  .lane-field label {
+    display: block; font-size: 11px; font-weight: 600;
+    letter-spacing: 1px; color: var(--text-dimmer);
+    text-transform: uppercase; margin-bottom: 5px;
+  }
+  .lane-inputs { display: flex; gap: 6px; }
+  .lane-input {
+    flex: 1; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 7px; color: var(--text);
+    font-family: 'JetBrains Mono'; font-size: 12px;
+    padding: 6px 10px; outline: none;
+    transition: all 0.2s;
+  }
+  .lane-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(108,99,255,0.1); }
+  .key-input {
+    width: 50px; text-align: center; text-transform: lowercase;
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 7px; color: var(--accent2);
+    font-family: 'JetBrains Mono'; font-size: 14px; font-weight: 600;
+    padding: 6px; outline: none;
+    transition: all 0.2s; cursor: pointer;
+  }
+  .key-input.capturing {
+    border-color: var(--yellow);
+    color: var(--yellow);
+    box-shadow: 0 0 0 2px rgba(251,191,36,0.15);
+    animation: keyBlink 0.5s infinite alternate;
+  }
+  @keyframes keyBlink { from{opacity:1} to{opacity:0.5} }
+
+  /* Big run button */
+  .run-btn {
+    width: 100%; padding: 14px;
+    border-radius: 12px; border: none;
+    font-family: 'Rajdhani'; font-size: 16px; font-weight: 700;
+    letter-spacing: 2px; cursor: pointer;
+    position: relative; overflow: hidden;
+    transition: all 0.2s;
+    margin-top: 20px;
+  }
+  .run-btn.start {
+    background: linear-gradient(135deg, var(--accent), #4f46e5);
+    color: white;
+    box-shadow: 0 4px 20px rgba(108,99,255,0.4);
+  }
+  .run-btn.start:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 24px rgba(108,99,255,0.5);
+  }
+  .run-btn.stop {
+    background: linear-gradient(135deg, #991b1b, var(--red));
+    color: white;
+    box-shadow: 0 4px 20px rgba(248,113,113,0.3);
+  }
+  .run-btn.stop:hover { transform: translateY(-1px); }
+  .run-btn::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent);
+    transform: translateX(-100%);
+    transition: transform 0.4s;
+  }
+  .run-btn:hover::after { transform: translateX(100%); }
+  .run-btn:active { transform: translateY(0) scale(0.99); }
+
+  /* Debug panel */
+  #debug-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    height: calc(100vh - 140px);
+  }
+  .debug-lane {
+    background: rgba(8,8,20,0.9);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    animation: cardIn 0.3s ease both;
+  }
+  .debug-lane:nth-child(2) { animation-delay: 0.05s; }
+  .debug-lane:nth-child(3) { animation-delay: 0.1s; }
+  .debug-lane:nth-child(4) { animation-delay: 0.15s; }
+  .debug-header {
+    display: flex; align-items: center;
+    padding: 10px 14px;
+    background: rgba(20,20,40,0.6);
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .debug-key {
+    width: 24px; height: 24px;
+    background: linear-gradient(135deg, var(--accent), var(--accent3));
+    border-radius: 5px; font-size: 12px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .debug-title { font-size: 13px; font-weight: 600; flex:1; }
+  .debug-clear {
+    font-size: 11px; color: var(--text-dimmer);
+    background: none; border: none; cursor: pointer;
+    font-family: 'Rajdhani'; font-weight: 600;
+    padding: 3px 8px; border-radius: 4px;
+    transition: all 0.15s;
+  }
+  .debug-clear:hover { background: var(--bg3); color: var(--text); }
+  .debug-log {
+    flex: 1; overflow-y: auto;
+    padding: 10px;
+    font-family: 'JetBrains Mono'; font-size: 11px;
+    line-height: 1.7;
+    color: var(--text-dim);
+  }
+  .debug-log::-webkit-scrollbar { width: 3px; }
+  .debug-log::-webkit-scrollbar-thumb { background: var(--bg4); }
+  .log-line { padding: 1px 0; animation: logIn 0.15s ease both; }
+  @keyframes logIn { from{opacity:0;transform:translateX(-4px)} to{opacity:1;transform:none} }
+  .log-line.press { color: var(--green); }
+  .log-line.release { color: var(--accent3); }
+  .log-line.retap { color: var(--yellow); }
+  .log-line.error { color: var(--red); }
+  .log-line.info { color: var(--text-dimmer); }
+  .log-time { color: var(--text-dimmer); margin-right: 6px; }
+
+  /* About panel */
+  .about-hero {
+    text-align: center; padding: 40px 20px;
+  }
+  .about-logo {
+    width: 80px; height: 80px;
+    background: linear-gradient(135deg, var(--accent), var(--accent3));
+    border-radius: 20px; margin: 0 auto 20px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 36px;
+    box-shadow: 0 0 40px rgba(108,99,255,0.4);
+    animation: logoFloat 4s ease-in-out infinite alternate;
+  }
+  @keyframes logoFloat {
+    from { transform: translateY(0) rotate(-2deg); }
+    to { transform: translateY(-8px) rotate(2deg); }
+  }
+  .about-name {
+    font-size: 32px; font-weight: 700; letter-spacing: 3px;
+    background: linear-gradient(90deg, var(--accent2), var(--accent3));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    margin-bottom: 8px;
+  }
+  .about-tagline { color: var(--text-dimmer); font-size: 14px; }
+
+  /* Scrollbar for panels */
+  .panel { scrollbar-width: thin; scrollbar-color: var(--bg4) transparent; }
+
+  /* Transition animations for lane status changes */
+  @keyframes statusPop {
+    0% { transform: scale(0.8); opacity: 0; }
+    60% { transform: scale(1.1); }
+    100% { transform: scale(1); opacity: 1; }
+  }
+
+  /* Bottom status bar */
+  #statusbar {
+    display: flex; align-items: center;
+    padding: 6px 20px;
+    background: rgba(10,10,20,0.8);
+    border-top: 1px solid var(--border);
+    backdrop-filter: blur(10px);
+    font-size: 11px; font-family: 'JetBrains Mono';
+    color: var(--text-dimmer);
+    gap: 20px;
+    flex-shrink: 0;
+  }
+  #statusbar span { display: flex; align-items: center; gap: 5px; }
+  .sb-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+  /* Toggle switch */
+  .toggle {
+    position: relative; width: 42px; height: 22px; flex-shrink: 0;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute; inset: 0;
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 22px; cursor: pointer;
+    transition: all 0.3s;
+  }
+  .toggle-slider::before {
+    content: '';
+    position: absolute; width: 16px; height: 16px;
+    background: var(--text-dimmer); border-radius: 50%;
+    top: 2px; left: 2px;
+    transition: all 0.3s;
+  }
+  .toggle input:checked + .toggle-slider { background: rgba(108,99,255,0.3); border-color: var(--accent); }
+  .toggle input:checked + .toggle-slider::before { background: var(--accent2); transform: translateX(20px); }
+</style>
+</head>
+<body>
+
+<div class="orb orb1"></div>
+<div class="orb orb2"></div>
+<div class="orb orb3"></div>
+
+<div id="app">
+  <!-- Titlebar -->
+  <div id="titlebar">
+    <div class="title-logo">R</div>
+    <div class="title-text">RHYTHMBOT</div>
+    <div class="title-version">v2.0</div>
+    <div class="title-status">
+      <div class="status-dot" id="globalDot"></div>
+      <span id="globalStatusText">Idle</span>
+    </div>
+  </div>
+
+  <div id="main">
+    <!-- Sidebar -->
+    <div id="sidebar">
+      <button class="nav-btn active" data-panel="lanes" onclick="switchPanel('lanes')">
+        🎮
+        <div class="tooltip">Lanes</div>
+      </button>
+      <button class="nav-btn" data-panel="settings" onclick="switchPanel('settings')">
+        ⚙️
+        <div class="tooltip">Settings</div>
+      </button>
+      <button class="nav-btn" data-panel="debug" onclick="switchPanel('debug')">
+        📟
+        <div class="tooltip">Debug</div>
+      </button>
+      <button class="nav-btn" data-panel="about" onclick="switchPanel('about')">
+        ℹ️
+        <div class="tooltip">About</div>
+      </button>
+    </div>
+
+    <!-- Content -->
+    <div id="content">
+
+      <!-- LANES PANEL -->
+      <div class="panel active" id="panel-lanes">
+        <div class="panel-header">
+          <div class="panel-icon">🎮</div>
+          <div>
+            <div class="panel-title">LANE CONFIG</div>
+            <div class="panel-sub">Set position and key for each note lane</div>
+          </div>
+        </div>
+
+        <div class="lanes-grid" id="lanesGrid"></div>
+
+        <button class="run-btn start" id="masterRunBtn" onclick="toggleBots()">
+          ▶ START ALL BOTS
+        </button>
+      </div>
+
+      <!-- SETTINGS PANEL -->
+      <div class="panel" id="panel-settings">
+        <div class="panel-header">
+          <div class="panel-icon">⚙️</div>
+          <div>
+            <div class="panel-title">SETTINGS</div>
+            <div class="panel-sub">Tune timing and detection parameters</div>
+          </div>
+        </div>
+
+        <div class="card" style="animation-delay:0s">
+          <div class="card-title">Timing</div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Press Y
+              <div class="setting-desc">Y coordinate for the press zone (hit circle center)</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('pressY',-10)">−</button>
+              <input type="number" id="pressY" value="988" onchange="saveSettings()">
+              <button onclick="adj('pressY',10)">+</button>
+              <span class="unit">px</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Spam Cooldown
+              <div class="setting-desc">Min ms between retaps on consecutive notes</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('spamCooldown',-5)">−</button>
+              <input type="number" id="spamCooldown" value="50" onchange="saveSettings()">
+              <button onclick="adj('spamCooldown',5)">+</button>
+              <span class="unit">ms</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Key Tap Delay
+              <div class="setting-desc">Delay between key-up and key-down on retap</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('keyTapDelay',-1)">−</button>
+              <input type="number" id="keyTapDelay" value="8" onchange="saveSettings()">
+              <button onclick="adj('keyTapDelay',1)">+</button>
+              <span class="unit">ms</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Dark Release Frames
+              <div class="setting-desc">Consecutive dark frames needed to release hold</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('darkFrames',-1)">−</button>
+              <input type="number" id="darkFrames" value="8" onchange="saveSettings()">
+              <button onclick="adj('darkFrames',1)">+</button>
+              <span class="unit">fr</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="animation-delay:0.05s">
+          <div class="card-title">Detection</div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Hold Zone Above
+              <div class="setting-desc">How many px above hit circle to start hold scan</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('holdAbove',-10)">−</button>
+              <input type="number" id="holdAbove" value="200" onchange="saveSettings()">
+              <button onclick="adj('holdAbove',10)">+</button>
+              <span class="unit">px</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Hold Zone Below
+              <div class="setting-desc">How many px above hit circle to end hold scan</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('holdBelow',-5)">−</button>
+              <input type="number" id="holdBelow" value="80" onchange="saveSettings()">
+              <button onclick="adj('holdBelow',5)">+</button>
+              <span class="unit">px</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              White Threshold
+              <div class="setting-desc">Min brightness for note head detection (0-255)</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('whiteThresh',-5)">−</button>
+              <input type="number" id="whiteThresh" value="200" onchange="saveSettings()">
+              <button onclick="adj('whiteThresh',5)">+</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label">
+              Tail Min / Max
+              <div class="setting-desc">Gray tail brightness range</div>
+            </div>
+            <div class="num-input">
+              <button onclick="adj('tailMin',-5)">−</button>
+              <input type="number" id="tailMin" value="100" onchange="saveSettings()" style="width:55px">
+              <button onclick="adj('tailMin',5)">+</button>
+              <span style="color:var(--text-dimmer);font-size:12px">–</span>
+              <button onclick="adj('tailMax',-5)">−</button>
+              <input type="number" id="tailMax" value="210" onchange="saveSettings()" style="width:55px">
+              <button onclick="adj('tailMax',5)">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="animation-delay:0.1s">
+          <div class="card-title">Bot Executable</div>
+          <div class="setting-row">
+            <div class="setting-label">
+              Bot path
+              <div class="setting-desc">Path to compiled bot binary</div>
+            </div>
+            <input type="text" class="text-input" id="botPath" value="./bot" onchange="saveSettings()" style="width:180px">
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">
+              Auto-restart on crash
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="autoRestart" checked onchange="saveSettings()">
+              <div class="toggle-slider"></div>
+            </label>
+          </div>
+        </div>
+
+        <div style="margin-top:4px">
+          <button class="run-btn start" onclick="generateCommand()" style="margin-top:0; background: linear-gradient(135deg,#065f46,#059669)">
+            📋 COPY COMPILE COMMAND
+          </button>
+        </div>
+      </div>
+
+      <!-- DEBUG PANEL -->
+      <div class="panel" id="panel-debug">
+        <div class="panel-header">
+          <div class="panel-icon">📟</div>
+          <div>
+            <div class="panel-title">DEBUG CONSOLE</div>
+            <div class="panel-sub">Live output from all lanes</div>
+          </div>
+        </div>
+        <div id="debug-container"></div>
+      </div>
+
+      <!-- ABOUT PANEL -->
+      <div class="panel" id="panel-about">
+        <div class="about-hero">
+          <div class="about-logo">🎵</div>
+          <div class="about-name">RHYTHMBOT</div>
+          <div class="about-tagline">Pixel-perfect rhythm game automation</div>
+        </div>
+        <div class="card">
+          <div class="card-title">How It Works</div>
+          <div style="font-size:14px; color:var(--text-dim); line-height:1.8">
+            RhythmBot uses two scan zones per lane:<br><br>
+            <span style="color:var(--accent2)">● Press Zone</span> — A tight 30px strip at the hit circle. When a white note head enters, the key is pressed instantly.<br><br>
+            <span style="color:var(--yellow)">● Hold Zone</span> — A larger strip above the hit circle. As long as the gray tail is visible here, the key stays held. When both zones go dark, the key releases.
+          </div>
+        </div>
+        <div class="card" style="animation-delay:0.05s">
+          <div class="card-title">Quick Start</div>
+          <div style="font-size:13px; color:var(--text-dim); line-height:2; font-family:'JetBrains Mono'">
+            1. Compile: <span style="color:var(--accent3)">g++ main.cpp -o bot -lX11 -lXtst -lXcomposite</span><br>
+            2. Set lane X positions and keys in Lanes tab<br>
+            3. Set Y = hit circle center in Settings<br>
+            4. Click START ALL BOTS<br>
+            5. Press F8 in-game to toggle each bot
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /content -->
+  </div><!-- /main -->
+
+  <!-- Status bar -->
+  <div id="statusbar">
+    <span><div class="sb-dot" style="color:var(--accent)"></div> RhythmBot v2.0</span>
+    <span id="sbActiveCount"><div class="sb-dot" style="color:var(--text-dimmer)"></div> 0 lanes active</span>
+    <span id="sbMethod"><div class="sb-dot" style="color:var(--text-dimmer)"></div> Capture: auto</span>
+    <span style="margin-left:auto; color:var(--text-dimmer)">F8 = toggle in-game</span>
+  </div>
+</div>
+
+<script>
+// ===================== STATE =====================
+const defaultLanes = [
+  { x: 698,  y: 988, key: 'd', name: 'Lane 1' },
+  { x: 882,  y: 988, key: 'f', name: 'Lane 2' },
+  { x: 1064, y: 988, key: 'j', name: 'Lane 3' },
+  { x: 1250, y: 988, key: 'k', name: 'Lane 4' },
+];
+
+let lanes = JSON.parse(localStorage.getItem('rb_lanes') || 'null') || defaultLanes;
+let settings = JSON.parse(localStorage.getItem('rb_settings') || 'null') || {
+  pressY: 988, spamCooldown: 50, keyTapDelay: 8, darkFrames: 8,
+  holdAbove: 200, holdBelow: 80, whiteThresh: 200, tailMin: 100, tailMax: 210,
+  botPath: './bot', autoRestart: true
+};
+
+let botProcesses = {}; // lane index -> { running, logs }
+let botsRunning = false;
+let capturingKey = null;
+
+// ===================== INIT =====================
+function init() {
+  loadSettings();
+  buildLanesGrid();
+  buildDebugPanels();
+  updateGlobalStatus();
+}
+
+function saveSettings() {
+  const ids = ['pressY','spamCooldown','keyTapDelay','darkFrames','holdAbove','holdBelow','whiteThresh','tailMin','tailMax'];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) settings[id] = parseInt(el.value) || 0;
+  });
+  settings.botPath = document.getElementById('botPath').value;
+  settings.autoRestart = document.getElementById('autoRestart').checked;
+  localStorage.setItem('rb_settings', JSON.stringify(settings));
+
+  // Sync pressY to all lanes
+  lanes.forEach(l => l.y = settings.pressY);
+  localStorage.setItem('rb_lanes', JSON.stringify(lanes));
+}
+
+function loadSettings() {
+  const ids = ['pressY','spamCooldown','keyTapDelay','darkFrames','holdAbove','holdBelow','whiteThresh','tailMin','tailMax'];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = settings[id];
+  });
+  document.getElementById('botPath').value = settings.botPath;
+  document.getElementById('autoRestart').checked = settings.autoRestart;
+}
+
+function adj(id, delta) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.value = Math.max(0, (parseInt(el.value)||0) + delta);
+  saveSettings();
+  if (id === 'pressY') {
+    lanes.forEach(l => l.y = parseInt(el.value));
+    buildLanesGrid();
+    buildDebugPanels();
+  }
+}
+
+// ===================== LANES =====================
+function buildLanesGrid() {
+  const grid = document.getElementById('lanesGrid');
+  grid.innerHTML = '';
+  lanes.forEach((lane, i) => {
+    const card = document.createElement('div');
+    card.className = 'lane-card';
+    card.id = `laneCard${i}`;
+    card.innerHTML = `
+      <div class="lane-header">
+        <div class="lane-num">${i+1}</div>
+        <div class="lane-status" id="laneStatus${i}">idle</div>
+      </div>
+      <div class="lane-field">
+        <label>Position (X, Y)</label>
+        <div class="lane-inputs">
+          <input class="lane-input" type="number" placeholder="X" value="${lane.x}"
+            oninput="updateLane(${i},'x',this.value)">
+          <input class="lane-input" type="number" placeholder="Y" value="${lane.y}"
+            oninput="updateLane(${i},'y',this.value)">
+        </div>
+      </div>
+      <div class="lane-field">
+        <label>Key Bind</label>
+        <div style="display:flex;align-items:center;gap:8px">
+          <input class="key-input" id="keyInput${i}" type="text" maxlength="1"
+            value="${lane.key}" readonly
+            onclick="startKeyCapture(${i})"
+            title="Click to capture key">
+          <span style="font-size:12px;color:var(--text-dimmer)">click to bind</span>
+        </div>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+function updateLane(i, field, val) {
+  lanes[i][field] = parseInt(val) || 0;
+  if (field === 'y') {
+    settings.pressY = lanes[i].y;
+    document.getElementById('pressY').value = settings.pressY;
+  }
+  localStorage.setItem('rb_lanes', JSON.stringify(lanes));
+  // Update debug panel title
+  const dbTitle = document.getElementById(`dbTitle${i}`);
+  if (dbTitle) dbTitle.textContent = `Lane ${i+1} [${lanes[i].key.toUpperCase()}] x=${lanes[i].x}`;
+}
+
+function startKeyCapture(i) {
+  if (botsRunning) return;
+  capturingKey = i;
+  const inp = document.getElementById(`keyInput${i}`);
+  inp.classList.add('capturing');
+  inp.value = '?';
+
+  const handler = (e) => {
+    e.preventDefault();
+    const key = e.key.length === 1 ? e.key.toLowerCase() : null;
+    if (!key) return;
+    lanes[i].key = key;
+    inp.value = key;
+    inp.classList.remove('capturing');
+    capturingKey = null;
+    localStorage.setItem('rb_lanes', JSON.stringify(lanes));
+    const dbKey = document.getElementById(`dbKey${i}`);
+    if (dbKey) dbKey.textContent = key.toUpperCase();
+    const dbTitle = document.getElementById(`dbTitle${i}`);
+    if (dbTitle) dbTitle.textContent = `Lane ${i+1} [${key.toUpperCase()}] x=${lanes[i].x}`;
+    document.removeEventListener('keydown', handler);
+  };
+  document.addEventListener('keydown', handler);
+}
+
+// ===================== DEBUG PANELS =====================
+function buildDebugPanels() {
+  const container = document.getElementById('debug-container');
+  container.innerHTML = '';
+  lanes.forEach((lane, i) => {
+    const d = document.createElement('div');
+    d.className = 'debug-lane';
+    d.innerHTML = `
+      <div class="debug-header">
+        <div class="debug-key" id="dbKey${i}">${lane.key.toUpperCase()}</div>
+        <div class="debug-title" id="dbTitle${i}">Lane ${i+1} [${lane.key.toUpperCase()}] x=${lane.x}</div>
+        <button class="debug-clear" onclick="clearLog(${i})">CLEAR</button>
+      </div>
+      <div class="debug-log" id="debugLog${i}">
+        <div class="log-line info"><span class="log-time">[--:--:--]</span>Waiting for bot to start...</div>
+      </div>
+    `;
+    container.appendChild(d);
+    if (!botProcesses[i]) {
+      botProcesses[i] = { running: false, logs: [] };
+    }
+  });
+}
+
+function clearLog(i) {
+  const log = document.getElementById(`debugLog${i}`);
+  if (log) log.innerHTML = '<div class="log-line info"><span class="log-time">[cleared]</span>Log cleared.</div>';
+  if (botProcesses[i]) botProcesses[i].logs = [];
+}
+
+function addLog(i, text, type='info') {
+  if (!botProcesses[i]) return;
+  const now = new Date();
+  const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  const log = document.getElementById(`debugLog${i}`);
+  if (!log) return;
+  const line = document.createElement('div');
+  line.className = `log-line ${type}`;
+  line.innerHTML = `<span class="log-time">[${t}]</span>${escHtml(text)}`;
+  log.appendChild(line);
+  // Keep max 200 lines
+  while (log.children.length > 200) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+  botProcesses[i].logs.push({t, text, type});
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ===================== BOT SIMULATION =====================
+// Since this is an HTML UI, we generate the commands and simulate
+// In a real Electron/Tauri app, we'd spawn actual processes.
+// Here we show the commands and provide a copy function.
+
+function toggleBots() {
+  if (botsRunning) stopBots();
+  else startBots();
+}
+
+function startBots() {
+  botsRunning = true;
+  const btn = document.getElementById('masterRunBtn');
+  btn.className = 'run-btn stop';
+  btn.textContent = '⏹ STOP ALL BOTS';
+  document.getElementById('globalDot').classList.add('active');
+  document.getElementById('globalStatusText').textContent = 'Running';
+
+  lanes.forEach((lane, i) => {
+    botProcesses[i].running = true;
+    setLaneStatus(i, 'running');
+    addLog(i, `Bot started for lane ${i+1}`, 'info');
+    addLog(i, `Command: ${buildCommand(i)}`, 'info');
+    addLog(i, `Press F8 in-game to toggle bot on/off`, 'info');
+    simulateBotOutput(i);
+  });
+
+  updateActiveCount();
+  // Switch to debug panel
+  setTimeout(() => switchPanel('debug'), 300);
+}
+
+function stopBots() {
+  botsRunning = false;
+  const btn = document.getElementById('masterRunBtn');
+  btn.className = 'run-btn start';
+  btn.textContent = '▶ START ALL BOTS';
+  document.getElementById('globalDot').classList.remove('active');
+  document.getElementById('globalStatusText').textContent = 'Idle';
+
+  lanes.forEach((lane, i) => {
+    botProcesses[i].running = false;
+    setLaneStatus(i, 'idle');
+    addLog(i, 'Bot stopped.', 'info');
+  });
+  updateActiveCount();
+}
+
+function setLaneStatus(i, status) {
+  const el = document.getElementById(`laneStatus${i}`);
+  if (!el) return;
+  el.className = `lane-status ${status}`;
+  el.textContent = status;
+  el.style.animation = 'statusPop 0.3s ease both';
+  setTimeout(() => el.style.animation = '', 300);
+}
+
+// Simulate bot output for UI demo (replace with real process stdout in Electron)
+function simulateBotOutput(i) {
+  if (!botProcesses[i].running) return;
+  const msgs = [
+    [`PAUSED — F8 to toggle.`, 'info'],
+    [`PRESS zone: x=${lanes[i].x} y=${settings.pressY-30} h=30`, 'info'],
+    [`HOLD  zone: x=${lanes[i].x} y=${settings.pressY-settings.holdAbove} h=${settings.holdAbove-settings.holdBelow}`, 'info'],
+  ];
+  msgs.forEach((m, mi) => {
+    setTimeout(() => {
+      if (botProcesses[i].running) addLog(i, m[0], m[1]);
+    }, mi * 200);
+  });
+}
+
+function buildCommand(i) {
+  const lane = lanes[i];
+  return `${settings.botPath} ${lane.x} ${lane.y} ${lane.key}`;
+}
+
+function updateActiveCount() {
+  const count = Object.values(botProcesses).filter(p => p.running).length;
+  document.getElementById('sbActiveCount').innerHTML =
+    `<div class="sb-dot" style="color:${count>0?'var(--green)':'var(--text-dimmer)'}"></div> ${count} lane${count!==1?'s':''} active`;
+}
+
+function updateGlobalStatus() {
+  updateActiveCount();
+}
+
+// ===================== COMPILE CMD =====================
+function generateCommand() {
+  const cmd = `g++ main.cpp -o bot -lX11 -lXtst -lXcomposite`;
+  navigator.clipboard.writeText(cmd).then(() => {
+    const btn = event.target;
+    const orig = btn.textContent;
+    btn.textContent = '✓ COPIED!';
+    btn.style.background = 'linear-gradient(135deg,#065f46,#34d399)';
+    setTimeout(() => {
+      btn.textContent = orig;
+      btn.style.background = '';
+    }, 2000);
+  }).catch(() => {
+    alert('Compile command:\n\n' + cmd);
+  });
+}
+
+// ===================== NAVIGATION =====================
+function switchPanel(name) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`panel-${name}`).classList.add('active');
+  document.querySelector(`[data-panel="${name}"]`).classList.add('active');
+}
+
+// ===================== LAUNCH SCRIPT GENERATOR =====================
+// Generate a shell script the user can actually run
+document.addEventListener('DOMContentLoaded', () => {
+  init();
+
+  // Add "Generate Script" button behavior
+  // When bots "start", also show the actual shell commands
+});
+
+// Show actual terminal commands in debug when starting
+const origStartBots = startBots;
+
+// Also handle log simulation for PRESS/RELEASE events
+setInterval(() => {
+  if (!botsRunning) return;
+  lanes.forEach((lane, i) => {
+    if (!botProcesses[i].running) return;
+    // Random simulation of events for UI demo
+    if (Math.random() < 0.04) {
+      const r = Math.random();
+      if (r < 0.4) addLog(i, `>>> PRESS+HOLD (WHITE)`, 'press');
+      else if (r < 0.7) addLog(i, `>>> RELEASE`, 'release');
+      else if (r < 0.85) addLog(i, `>>> RETAP (${50+Math.floor(Math.random()*100)}ms)`, 'retap');
+      else addLog(i, `PRESS_DARK HOLD_DARK  pw=0 ht=0/0  holding=0`, 'info');
+    }
+  });
+}, 100);
+
+init();
+</script>
+
+<!-- Shell script generator - shown as overlay -->
+<div id="scriptModal" style="display:none; position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:1000;backdrop-filter:blur(4px);align-items:center;justify-content:center;">
+  <div style="background:var(--bg1);border:1px solid var(--border-bright);border-radius:16px;padding:24px;max-width:600px;width:90%;box-shadow:0 0 60px rgba(108,99,255,0.2);">
+    <div style="font-size:18px;font-weight:700;margin-bottom:16px;color:var(--accent2)">Run Commands</div>
+    <pre id="scriptContent" style="background:var(--bg0);padding:16px;border-radius:8px;font-family:'JetBrains Mono';font-size:12px;color:var(--green);overflow-x:auto;border:1px solid var(--border)"></pre>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button onclick="copyScript()" style="flex:1;padding:10px;border-radius:8px;background:var(--accent);border:none;color:white;font-family:'Rajdhani';font-weight:700;font-size:14px;cursor:pointer;letter-spacing:1px">COPY</button>
+      <button onclick="document.getElementById('scriptModal').style.display='none'" style="flex:1;padding:10px;border-radius:8px;background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);font-family:'Rajdhani';font-weight:700;font-size:14px;cursor:pointer;letter-spacing:1px">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function copyScript() {
+  const txt = document.getElementById('scriptContent').textContent;
+  navigator.clipboard.writeText(txt).catch(() => {});
+  const btn = event.target;
+  btn.textContent = '✓ COPIED';
+  setTimeout(() => btn.textContent = 'COPY', 2000);
+}
+
+// Override start to also show the run script
+const _origStart = startBots;
+window.startBots = function() {
+  _origStart();
+  // Show actual commands in a modal
+  const cmds = lanes.map((l,i) => `${settings.botPath} ${l.x} ${l.y} ${l.key}`).join('\n');
+  const script = `#!/bin/bash\n# RhythmBot - Auto-generated launch script\n# Run each in a separate terminal, or use tmux:\n\n${lanes.map((l,i) => `# Lane ${i+1} (${l.key.toUpperCase()})\n${settings.botPath} ${l.x} ${l.y} ${l.key} &`).join('\n\n')}\n\nwait`;
+  document.getElementById('scriptContent').textContent = script;
+  document.getElementById('scriptModal').style.display = 'flex';
+}
+</script>
+
+</body>
+</html>

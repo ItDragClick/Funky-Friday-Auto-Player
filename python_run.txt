@@ -1,0 +1,4 @@
+python3 main.py --x 685 --y 988 --key d --height 40
+python3 main.py --x 878 --y 988 --key f --height 40
+python3 main.py --x 1060 --y 988 --key j --height 40
+python3 main.py --x 1242 --y 988 --key k --height 40

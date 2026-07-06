@@ -1,19 +1,20 @@
 # RhythmBot – Funky Friday Auto Player
 
-**Pixel‑perfect automation for rhythm‑game charts (e.g. Funky Friday on Roblox).**
+**Pixel‑perfect automation for rhythm‑game charts (e.g. Funky Friday on Roblox). Now compatible with both X11 and Wayland sessions.**
 
 ---
 
 ## 📖 What It Does
-- Captures a tiny region of the screen using X11.
+- Captures a tiny region of the screen using the appropriate backend (X11 direct capture or Wayland-native screenshotting).
 - Counts bright (white) pixels to detect a *note head*.
 - Counts gray pixels to detect a *tail* for holds.
-- Sends the appropriate key press (`XTest`) so the game thinks you tapped the key.
-- Shows two tiny overlay windows (gray → blue/red/yellow) that track the scan zones.
+- Sends the appropriate key press (using X11 test keys or `ydotool` for Wayland) so the game thinks you tapped the key.
+- Displays a Dear ImGui control panel that runs on both X11 and Wayland sessions natively via GLFW.
 
 ---
 
 ## ✨ Features
+- **Dual Session Support (X11 & Wayland)** – Auto-detects the active display server on startup and loads the correct backend automatically.
 - **Multiple lanes** – each lane has its own key and screen coordinates.
 - **Live UI** built with Dear ImGui – edit positions, thresholds, start/stop lanes, view per‑lane logs.
 - **Global & per‑lane settings** (brightness, scan widths, cooldowns) adjustable at runtime.
@@ -23,37 +24,61 @@
 ---
 
 ## 📦 Requirements
+
+### X11 Session Requirements
 | Dependency | Reason |
 |------------|--------|
-| Linux with X11 (not Wayland) | Uses `XGetImage`, `XTest`, `XComposite` |
-| `g++` (C++17) | Compile the source |
-| `libx11-dev`, `libxtst-dev`, `libxcomposite-dev` | X11 primitives |
+| `libx11-dev`, `libxtst-dev`, `libxcomposite-dev` | X11 screenshot and keypress simulation primitives |
 | `libgl1-mesa-dev`, `libglfw3-dev`, `pkg-config` | OpenGL 3.3 + ImGui back‑ends |
-| `make` (optional) | Convenience |
+
+### Wayland Session Requirements
+| Dependency | Reason |
+|------------|--------|
+| **`grim`** | Screen pixel capture under Wayland (captures a region to raw PPM data) |
+| **`ydotool`** | Keypress simulation for Wayland (requires `ydotoold` daemon running) |
+| **`input` group access** | Required to capture keyboard state (e.g., F8 toggle key) from `/dev/input/` |
 
 ---
 
 ## 🛠️ Build & Install
+
 ```bash
 # 1️⃣ Clone (you already have it)
 # git clone git@github.com:ItDragClick/Funky-Friday-Auto-Player.git
 cd Funky-Friday-Auto-Player
 
-# 2️⃣ Install dependencies (Ubuntu example)
+# 2️⃣ Install dependencies
+# Ubuntu / Debian:
 sudo apt-get update
 sudo apt-get install build-essential libx11-dev libxtst-dev \
     libxcomposite-dev libgl1-mesa-dev libglfw3-dev pkg-config
 
-# 3️⃣ Compile (the command is also printed in the UI → About tab)
-g++ appui.cpp backends/imgui_impl_glfw.cpp backends/imgui_impl_opengl3.cpp \
-    imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp \
-    -o botui -std=c++17 -I. -lX11 -lXtst -lXcomposite -lGL \
-    $(pkg-config --cflags --libs glfw3) -pthread -O2
+# For Wayland sessions, also install:
+sudo apt-get install grim ydotool
 
-# 4️⃣ Run
+# Fedora:
+# sudo dnf install glfw-devel mesa-libGL-devel libX11-devel libXtst-devel libXcomposite-devel grim ydotool
+
+# Arch Linux:
+# sudo pacman -S glfw-x11 mesa libx11 libxtst libxcomposite grim ydotool
+
+# 3️⃣ Wayland Setup (if you are running under Wayland)
+# Start the ydotool daemon (required for simulated inputs):
+sudo systemctl enable --now ydotool
+# OR run in background: sudo ydotoold &
+
+# Add your user to the input group so the bot can read the F8 toggle key:
+sudo usermod -aG input $USER
+# NOTE: You must log out and log back in for group changes to take effect!
+
+# 4️⃣ Compile using the compile script
+chmod +x compile.sh
+./compile.sh
+
+# 5️⃣ Run
 ./botui
 ```
-The ImGui window **RhythmBot Control (v2.1)** should appear.
+The ImGui window **RhythmBot Control (v2.2)** should appear, showing the active session backend (e.g. `[Wayland]` or `[X11]`) in the header.
 
 ---
 
@@ -69,11 +94,15 @@ The ImGui window **RhythmBot Control (v2.1)** should appear.
 | **Save rhythmbot.cfg** / **Load rhythmbot.cfg** (Config tab) | Persist or restore the whole configuration |
 | **Save Preset** / **Load** (Config tab) | Store / retrieve named presets |
 
-The overlay windows change colour:
-- **Gray** – bot paused or lane disabled
-- **Blue** – lane active but idle
-- **Red** – press detected (key held down)
-- **Yellow** – hold‑zone active (tail detected)
+### Overriding the Backend
+If the auto-detection gets confused or you want to force XWayland compatibility under Wayland, set the `RHYTHMBOT_BACKEND` environment variable before running:
+```bash
+# Force the X11 backend
+RHYTHMBOT_BACKEND=x11 ./botui
+
+# Force the Wayland backend
+RHYTHMBOT_BACKEND=wayland ./botui
+```
 
 ---
 
@@ -101,7 +130,7 @@ All values are **atomic ints**, so they can be edited live from the *Settings* t
 ### `[laneX]` – per‑lane configuration (X = 0,1,2…)
 ```ini
 [lane0]
-key=d          ; key to send (single character)
+key=d          ; key to send (single character/keysym like d, f, j, k)
 x=698          ; screen X coordinate (center of the note head)
 y=988          ; screen Y coordinate (center of the note head)
 enabled=1     ; 1 = active, 0 = ignored
@@ -120,3 +149,4 @@ Add or edit lanes in the **Lanes** tab; changes apply immediately.
 7. When you’re happy with the settings, give the configuration a name and click **Save Preset** for future use.
 
 Enjoy the automation! 🎶
+

@@ -10,13 +10,9 @@
 #include <sstream>
 #include <fstream>
 #include <filesystem>
+#include <algorithm>
 
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#include <X11/keysym.h>
-#include <X11/extensions/XTest.h>
-#include <X11/Xatom.h>
-#include <X11/extensions/Xcomposite.h>
+#include "display_backend.h"
 
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
@@ -88,13 +84,9 @@ struct LaneConfig {
     LaneLog  log;
     thread   botThread;
 
-    Display* dpy           = nullptr;
-    KeyCode  keycode        = 0;
-    Window   pressOverlay   = 0;
-    Window   holdOverlay    = 0;
-    Window   captureTarget  = 0;
-    int      screenW        = 0;
-    int      screenH        = 0;
+    // Backend-resolved key code for this lane
+    uint32_t keycode     = 0;
+    uint32_t f8keycode   = 0;
 
     // Non-copyable due to atomics/mutex/thread
     LaneConfig() = default;
@@ -108,82 +100,23 @@ static vector<unique_ptr<LaneConfig>> g_Lanes;
 static mutex g_LanesMtx;
 
 // ─────────────────────────────────────────────
-//  X11 HELPERS
-// ─────────────────────────────────────────────
-static int x_err_handler(Display*, XErrorEvent*) { return 0; }
-
-static void winColor(Display* dpy, Window win, const char* c) {
-    if (!dpy || !win) return;
-    XColor col, exact;
-    Colormap cmap = DefaultColormap(dpy, DefaultScreen(dpy));
-    if (XAllocNamedColor(dpy, cmap, c, &col, &exact)) {
-        XSetWindowBackground(dpy, win, col.pixel);
-        XClearWindow(dpy, win);
-        XFlush(dpy);
-    }
-}
-static void forceKeyUp(Display* dpy, KeyCode kc) {
-    XTestFakeKeyEvent(dpy, kc, False, CurrentTime); XFlush(dpy);
-    this_thread::sleep_for(chrono::milliseconds(5));
-    XTestFakeKeyEvent(dpy, kc, False, CurrentTime); XFlush(dpy);
-}
-static Window makeOverlay(Display* dpy, Window root, int x, int y, int w, int h) {
-    XSetWindowAttributes attrs; attrs.override_redirect = True;
-    Window win = XCreateWindow(dpy, root, x, y, w, h, 0,
-        CopyFromParent, InputOutput, CopyFromParent, CWOverrideRedirect, &attrs);
-    Atom wms  = XInternAtom(dpy, "_NET_WM_STATE", False);
-    Atom wmsA = XInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
-    XChangeProperty(dpy, win, wms, XA_ATOM, 32, PropModeReplace, (unsigned char*)&wmsA, 1);
-    XMapWindow(dpy, win); XFlush(dpy);
-    return win;
-}
-static XImage* safeGetImage(Display* dpy, Window tgt, int x, int y, int w, int h, int sw, int sh) {
-    if (x<0){w+=x;x=0;} if (y<0){h+=y;y=0;}
-    if (x+w>sw) w=sw-x; if (y+h>sh) h=sh-y;
-    if (w<=0||h<=0) return nullptr;
-    return XGetImage(dpy, tgt, x, y, w, h, AllPlanes, ZPixmap);
-}
-static void countPixels(XImage* img, int wt, int tmin, int tmax, int& wo, int& to_) {
-    wo = to_ = 0; if (!img) return;
-    for (int r=0;r<img->height;r++) for (int c=0;c<img->width;c++) {
-        unsigned long px = XGetPixel(img,c,r);
-        int R=(px>>16)&0xFF,G=(px>>8)&0xFF,B=px&0xFF;
-        if (R>wt&&G>wt&&B>wt) wo++;
-        else if (R>tmin&&G>tmin&&B>tmin&&R<tmax&&G<tmax&&B<tmax) to_++;
-    }
-}
-
-// ─────────────────────────────────────────────
-//  BOT THREAD
+//  BOT THREAD (backend-agnostic)
 // ─────────────────────────────────────────────
 void botThreadFunc(LaneConfig* lane) {
     lane->log.add("Thread started.", 0);
-    Display* dpy = XOpenDisplay(NULL);
-    if (!dpy) { lane->log.add("ERROR: Cannot open display.", 4); lane->running=false; return; }
-    lane->dpy = dpy;
-    XSetErrorHandler(x_err_handler);
 
-    int scr = DefaultScreen(dpy);
-    lane->screenW = DisplayWidth(dpy, scr);
-    lane->screenH = DisplayHeight(dpy, scr);
-    Window root = DefaultRootWindow(dpy);
-
-    // Capture target detection
-    {
-        XImage* t = XGetImage(dpy, root, lane->x, lane->y, 2, 2, AllPlanes, ZPixmap);
-        if (t) { XDestroyImage(t); lane->captureTarget=root; lane->log.add("Capture: root OK.",0); }
-        else {
-            int ce1,ce2;
-            if (XCompositeQueryExtension(dpy,&ce1,&ce2)) {
-                Window ov = XCompositeGetOverlayWindow(dpy, root);
-                if (ov) { lane->captureTarget=ov; lane->log.add("Capture: Xcomposite overlay.",0); }
-                else    { lane->captureTarget=root; lane->log.add("Capture: composite failed.",4); }
-            } else {
-                lane->captureTarget=root;
-                lane->log.add("WARNING: XGetImage failed. Try X11 session.",4);
-            }
-        }
+    // Each bot thread gets its own backend instance (thread safety)
+    auto backend = createBackend();
+    if (!backend) {
+        lane->log.add("ERROR: Cannot create display backend.", 4);
+        lane->running = false;
+        return;
     }
+
+    lane->log.add(string("Using backend: ") + backend->name(), 0);
+
+    int screenW = backend->screenWidth();
+    int screenH = backend->screenHeight();
 
     int pressW = g_Settings.pressScanWidth.load();
     int holdW  = g_Settings.holdScanWidth.load();
@@ -197,17 +130,14 @@ void botThreadFunc(LaneConfig* lane) {
     int holdH    = above - below;
     int holdX    = max(0, lane->x - holdW/2);
 
-    lane->pressOverlay = makeOverlay(dpy,root,pressX-6,pressTop,4,pressH);
-    lane->holdOverlay  = makeOverlay(dpy,root,holdX-6, holdTop, 4,holdH);
-    winColor(dpy,lane->pressOverlay,"gray");
-    winColor(dpy,lane->holdOverlay, "gray");
+    // Resolve key codes
+    lane->keycode   = backend->resolveKey(lane->keyStr);
+    lane->f8keycode = backend->resolveKey("F8");
 
-    KeySym ks = XStringToKeysym(lane->keyStr);
-    lane->keycode = XKeysymToKeycode(dpy, ks);
-    KeyCode f8kc  = XKeysymToKeycode(dpy, XStringToKeysym("F8"));
-
-    lane->log.add(string("Key:")+lane->keyStr+"  press y="+to_string(pressTop)+" hold y="+to_string(holdTop),0);
-    lane->log.add("PAUSED — F8 in-game to toggle.",0);
+    lane->log.add(string("Key:") + lane->keyStr +
+                  "  press y=" + to_string(pressTop) +
+                  " hold y=" + to_string(holdTop), 0);
+    lane->log.add("PAUSED — F8 in-game to toggle.", 0);
 
     bool isHolding=false, isActive=false, f8Prev=false;
     string prevLogged="";
@@ -215,30 +145,27 @@ void botThreadFunc(LaneConfig* lane) {
     auto lastPress = chrono::steady_clock::now();
 
     while (!lane->shouldStop.load()) {
-        char kb[32]; XQueryKeymap(dpy,kb);
-        bool f8now = (kb[f8kc/8]&(1<<(f8kc%8)))!=0;
+        // F8 toggle
+        bool f8now = backend->isKeyDownCode(lane->f8keycode);
         if (f8now && !f8Prev) {
             isActive = !isActive;
             if (isActive) {
-                forceKeyUp(dpy,lane->keycode);
+                backend->forceKeyUpCode(lane->keycode);
                 isHolding=false; darkFrames=0;
-                lane->log.add("RESUMED — test tap...",0);
+                lane->log.add("RESUMED — test tap...", 0);
                 this_thread::sleep_for(chrono::milliseconds(100));
-                XTestFakeKeyEvent(dpy,lane->keycode,True, CurrentTime); XFlush(dpy);
+                backend->fakeKeyCode(lane->keycode, true);
                 this_thread::sleep_for(chrono::milliseconds(30));
-                XTestFakeKeyEvent(dpy,lane->keycode,False,CurrentTime); XFlush(dpy);
-                lane->log.add("Bot active.",0);
-                winColor(dpy,lane->pressOverlay,"blue");
-                winColor(dpy,lane->holdOverlay, "yellow");
+                backend->fakeKeyCode(lane->keycode, false);
+                lane->log.add("Bot active.", 0);
             } else {
-                forceKeyUp(dpy,lane->keycode);
+                backend->forceKeyUpCode(lane->keycode);
                 isHolding=false; darkFrames=0;
-                lane->log.add("PAUSED.",0);
-                winColor(dpy,lane->pressOverlay,"gray");
-                winColor(dpy,lane->holdOverlay, "gray");
+                lane->log.add("PAUSED.", 0);
             }
         }
-        f8Prev=f8now; lane->isActive.store(isActive);
+        f8Prev = f8now;
+        lane->isActive.store(isActive);
         if (!isActive) { this_thread::sleep_for(chrono::milliseconds(50)); continue; }
 
         int wt=g_Settings.whiteThreshold.load(), tmin=g_Settings.tailMin.load();
@@ -246,13 +173,18 @@ void botThreadFunc(LaneConfig* lane) {
         int htr=g_Settings.holdTailReq.load(), spam=g_Settings.spamCooldownMs.load();
         int tapd=g_Settings.keyTapDelayMs.load(), dfr=g_Settings.darkFramesToRelease.load();
 
-        XImage* pi=safeGetImage(dpy,lane->captureTarget,pressX,pressTop,pressW,pressH,lane->screenW,lane->screenH);
-        int pw=0,pt=0; if(pi){countPixels(pi,wt,tmin,tmax,pw,pt);XDestroyImage(pi);}
+        // Capture press zone
+        CapturedImage pi = backend->captureRegion(pressX, pressTop, pressW, pressH);
+        int pw=0, pt=0;
+        countPixelsFromCapture(pi, wt, tmin, tmax, pw, pt);
         lane->pressWhitePx.store(pw);
 
-        XImage* hi=safeGetImage(dpy,lane->captureTarget,holdX,holdTop,holdW,holdH,lane->screenW,lane->screenH);
-        int hw=0,ht=0; if(hi){countPixels(hi,wt,tmin,tmax,hw,ht);XDestroyImage(hi);}
-        lane->holdWhitePx.store(hw); lane->holdTailPx.store(ht);
+        // Capture hold zone
+        CapturedImage hi = backend->captureRegion(holdX, holdTop, holdW, holdH);
+        int hw=0, ht=0;
+        countPixelsFromCapture(hi, wt, tmin, tmax, hw, ht);
+        lane->holdWhitePx.store(hw);
+        lane->holdTailPx.store(ht);
 
         bool pressHit=(pw>=pwr), holdHit=(hw>=pwr)||(ht>=htr);
         if (!holdHit) darkFrames++; else darkFrames=0;
@@ -269,39 +201,34 @@ void botThreadFunc(LaneConfig* lane) {
         if (!isHolding) {
             if (pressHit) {
                 isHolding=true; darkFrames=0;
-                winColor(dpy,lane->pressOverlay,"red");
-                XTestFakeKeyEvent(dpy,lane->keycode,True,CurrentTime); XFlush(dpy);
+                backend->fakeKeyCode(lane->keycode, true);
                 lastPress=now; lane->log.add(">>> PRESS+HOLD",1); lane->isHolding.store(true);
             }
         } else {
             if (!pressHit&&trulyDark) {
                 isHolding=false; darkFrames=0;
-                winColor(dpy,lane->pressOverlay,"blue");
-                forceKeyUp(dpy,lane->keycode);
+                backend->forceKeyUpCode(lane->keycode);
                 lane->log.add(">>> RELEASE",2); lane->isHolding.store(false);
             } else if (pressHit) {
                 auto ms=chrono::duration_cast<chrono::milliseconds>(now-lastPress).count();
                 if (ms>spam) {
-                    winColor(dpy,lane->pressOverlay,"green");
                     lane->log.add(">>> RETAP ("+to_string(ms)+"ms)",3);
-                    forceKeyUp(dpy,lane->keycode);
+                    backend->forceKeyUpCode(lane->keycode);
                     this_thread::sleep_for(chrono::milliseconds(tapd));
-                    XTestFakeKeyEvent(dpy,lane->keycode,True,CurrentTime); XFlush(dpy);
+                    backend->fakeKeyCode(lane->keycode, true);
                     lastPress=chrono::steady_clock::now();
-                    winColor(dpy,lane->pressOverlay,"red");
                 }
             }
         }
         this_thread::sleep_for(chrono::milliseconds(1));
     }
 
-    forceKeyUp(dpy,lane->keycode);
-    if (lane->pressOverlay){XDestroyWindow(dpy,lane->pressOverlay);lane->pressOverlay=0;}
-    if (lane->holdOverlay) {XDestroyWindow(dpy,lane->holdOverlay); lane->holdOverlay=0;}
-    XFlush(dpy); XCloseDisplay(dpy);
-    lane->dpy=nullptr; lane->running.store(false);
-    lane->isHolding.store(false); lane->isActive.store(false);
-    lane->log.add("Thread stopped.",0);
+    backend->forceKeyUpCode(lane->keycode);
+    backend->shutdown();
+    lane->running.store(false);
+    lane->isHolding.store(false);
+    lane->isActive.store(false);
+    lane->log.add("Thread stopped.", 0);
 }
 
 // ─────────────────────────────────────────────
@@ -475,6 +402,20 @@ vector<string> listPresets() {
 }
 
 // ─────────────────────────────────────────────
+//  DETECT BACKEND NAME (for UI display)
+// ─────────────────────────────────────────────
+static string detectBackendName() {
+    const char* sessionType = getenv("XDG_SESSION_TYPE");
+    const char* waylandDisp = getenv("WAYLAND_DISPLAY");
+    const char* override    = getenv("RHYTHMBOT_BACKEND");
+
+    if (override) return string(override);
+    if (sessionType && strcmp(sessionType, "wayland") == 0) return "Wayland";
+    if (waylandDisp && strlen(waylandDisp) > 0) return "Wayland";
+    return "X11";
+}
+
+// ─────────────────────────────────────────────
 //  IMGUI HELPERS
 // ─────────────────────────────────────────────
 static void HelpMarker(const char* desc) {
@@ -512,6 +453,9 @@ static void StatusDot(bool active, bool holding) {
 int main() {
     // Load config (creates defaults if none)
     loadConfig();
+
+    // Detect which backend we'll use (for display purposes)
+    string backendName = detectBackendName();
 
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);
@@ -603,8 +547,18 @@ int main() {
         // ── Title row ──────────────────────────
         ImGui::PushStyleColor(ImGuiCol_Text,COL_ACCENT);
         ImGui::Text("  RHYTHMBOT"); ImGui::PopStyleColor();
-        ImGui::SameLine(); ImGui::TextDisabled("v2.1");
+        ImGui::SameLine(); ImGui::TextDisabled("v2.2");
         ImGui::SameLine();
+
+        // Show backend indicator
+        {
+            ImVec4 badgeCol = (backendName == "Wayland")
+                ? ImVec4{0.2f, 0.7f, 0.9f, 1.f}
+                : ImVec4{0.9f, 0.7f, 0.2f, 1.f};
+            ImGui::PushStyleColor(ImGuiCol_Text, badgeCol);
+            ImGui::Text("[%s]", backendName.c_str());
+            ImGui::PopStyleColor();
+        }
 
         // Status message (fades out)
         if (statusTimer > 0.f) {
@@ -1017,15 +971,32 @@ int main() {
                 ImGui::Spacing();
                 ImGui::PushStyleColor(ImGuiCol_Text,COL_ACCENT);
                 ImGui::SetCursorPosX((ImGui::GetWindowWidth()-180.f)*0.5f);
-                ImGui::Text("RHYTHMBOT v2.1"); ImGui::PopStyleColor();
-                ImGui::SetCursorPosX((ImGui::GetWindowWidth()-250.f)*0.5f);
-                ImGui::TextDisabled("Pixel-perfect rhythm game automation");
+                ImGui::Text("RHYTHMBOT v2.2"); ImGui::PopStyleColor();
+                ImGui::SetCursorPosX((ImGui::GetWindowWidth()-350.f)*0.5f);
+                ImGui::TextDisabled("Pixel-perfect rhythm game automation (X11 + Wayland)");
                 ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+
+                // Backend info
+                ImGui::TextColored(COL_ACCENT,"Active Backend"); ImGui::Spacing();
+                ImGui::Text("Session: %s", backendName.c_str());
+                ImGui::TextWrapped("The backend is auto-detected from XDG_SESSION_TYPE. "
+                                   "Override with: RHYTHMBOT_BACKEND=x11 ./botui  or  RHYTHMBOT_BACKEND=wayland ./botui");
+                ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+
                 ImGui::TextColored(COL_ACCENT,"Compile"); ImGui::Spacing();
-                ImGui::TextWrapped("g++ appui.cpp backends/imgui_impl_glfw.cpp backends/imgui_impl_opengl3.cpp imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp -o botui -std=c++17 -I. -lX11 -lXtst -lXcomposite -lGL $(pkg-config --cflags --libs glfw3) -pthread -O2");
+                ImGui::TextWrapped("./compile.sh");
                 ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-                ImGui::TextColored(COL_ACCENT,"Fedora/Wayland"); ImGui::Spacing();
-                ImGui::TextWrapped("Log out and select GNOME on Xorg at the login screen. XGetImage does not work under Wayland.");
+
+                ImGui::TextColored(COL_ACCENT,"Wayland Requirements"); ImGui::Spacing();
+                ImGui::TextWrapped("1) grim — screenshot tool (sudo pacman -S grim / sudo apt install grim)");
+                ImGui::TextWrapped("2) ydotool — key simulation (sudo pacman -S ydotool / sudo apt install ydotool)");
+                ImGui::TextWrapped("3) Start ydotoold: sudo systemctl enable --now ydotool");
+                ImGui::TextWrapped("4) For F8 toggle: sudo usermod -aG input $USER (then re-login)");
+                ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+
+                ImGui::TextColored(COL_ACCENT,"X11 Requirements"); ImGui::Spacing();
+                ImGui::TextWrapped("sudo apt install libx11-dev libxtst-dev libxcomposite-dev  (Ubuntu)");
+                ImGui::TextWrapped("sudo dnf install libX11-devel libXtst-devel libXcomposite-devel  (Fedora)");
                 ImGui::EndTabItem();
             }
 
